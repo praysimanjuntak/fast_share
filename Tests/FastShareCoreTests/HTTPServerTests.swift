@@ -150,6 +150,77 @@ struct HTTPServerTests {
         #expect(fixture.events.isEmpty)
     }
 
+    @Test func uploadsStreamExactBytesAndNeverReplaceADownload() async throws {
+        let fixture = try await ServerFixture.start()
+        defer { fixture.stop() }
+        let original = Data("original".utf8)
+        let token = try fixture.share(named: "Café 100%.jpg", contents: original)
+        let link = UploadLink(directory: fixture.directory)
+        fixture.registry.uploadLink = link
+        let path = "/\(link.path)"
+        let headers = ["X-File-Name": "Caf%C3%A9%20100%25.jpg"]
+        var contents = Data(count: 2_500_000)
+        contents.withUnsafeMutableBytes { arc4random_buf($0.baseAddress, $0.count) }
+
+        let (body, response) = try await fixture.request(path, method: "POST", headers: headers, body: contents)
+        let saved = "Café 100% (2).jpg"
+        #expect(response.statusCode == 201)
+        #expect(String(decoding: body, as: UTF8.self) == saved)
+        #expect(try Data(contentsOf: fixture.directory.appending(component: saved)) == contents)
+        #expect(fixture.events == [.uploadCompleted(token: link.id, fileName: saved)])
+        #expect(try await fixture.request("/\(token)/download").0 == original)
+
+        let (_, empty) = try await fixture.request(path, method: "POST", headers: headers, body: Data())
+        #expect(empty.statusCode == 201)
+        #expect(try Data(contentsOf: fixture.directory.appending(component: "Café 100% (3).jpg")).isEmpty)
+    }
+
+    @Test func onlyTheCurrentReceiveLinkAllowsUploads() async throws {
+        let fixture = try await ServerFixture.start()
+        defer { fixture.stop() }
+        let token = try fixture.share(named: "shared.txt", contents: Data())
+        let link = UploadLink(directory: fixture.directory)
+        let path = "/\(link.path)"
+        let headers = ["X-File-Name": "private.txt"]
+        let data = Data("private".utf8)
+        #expect(try await fixture.request(path).1.statusCode == 404)
+        fixture.registry.uploadLink = link
+        #expect(try await fixture.request(path).1.statusCode == 200)
+        #expect(try await fixture.request("/\(link.id)/download").1.statusCode == 404)
+        #expect(try await fixture.request("/\(token)/upload", method: "POST", headers: headers, body: data).1.statusCode == 404)
+        #expect(try await fixture.request("/\(token)", method: "POST", headers: headers, body: data).1.statusCode == 405)
+
+        let phone = try RawHTTPClient(host: "127.0.0.1", port: fixture.port)
+        try phone.send("POST \(path) HTTP/1.1\r\nHost: test\r\nX-File-Name: partial.txt\r\nContent-Length: 6\r\nExpect: 100-continue\r\n\r\nabc")
+        #expect(try phone.readStatus() == 100)
+        fixture.registry.uploadLink = nil
+        try phone.send("def")
+        #expect(try phone.readStatus() == 404)
+        fixture.registry.uploadLink = UploadLink(directory: fixture.directory)
+        #expect(try await fixture.request(path, method: "POST", headers: headers, body: data).1.statusCode == 404)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.directory.path) == ["shared.txt"])
+        #expect(fixture.events.isEmpty)
+    }
+
+    @Test func uploadsRejectUnsafeNamesAndAmbiguousLengths() async throws {
+        let fixture = try await ServerFixture.start()
+        defer { fixture.stop() }
+        let link = UploadLink(directory: fixture.directory)
+        fixture.registry.uploadLink = link
+        for name in ["..%2Fescape", "a%5Cb", "a%3Ab", "%2Ehidden", "%00", "%20", "bad%ZZ"] {
+            let (_, response) = try await fixture.request("/\(link.path)", method: "POST",
+                                                         headers: ["X-File-Name": name], body: Data())
+            #expect(response.statusCode == 400)
+        }
+        for framing in ["", "Content-Length: -1\r\n", "Content-Length: 0\r\nContent-Length: 1\r\n",
+                        "Transfer-Encoding: chunked\r\nContent-Length: 0\r\n"] {
+            let phone = try RawHTTPClient(host: "127.0.0.1", port: fixture.port)
+            try phone.send("POST /\(link.path) HTTP/1.1\r\nHost: test\r\nX-File-Name: test.txt\r\n\(framing)\r\n")
+            #expect(try phone.readStatus() == 400)
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.directory.path).isEmpty)
+    }
+
     @Test func fallsBackToNextPortWhenPreferredOneIsTaken() async throws {
         let blocker = try PortBlocker()
         let fixture = try await ServerFixture.start(ports: [blocker.port, 0])
@@ -170,7 +241,7 @@ private final class ServerFixture {
     let port: UInt16
     let directory: URL
     private let server: HTTPServer
-    private let registry: ShareRegistry
+    let registry: ShareRegistry
     private let files = OSAllocatedUnfairLock<[ServedFile]>(initialState: [])
     private let recordedEvents: OSAllocatedUnfairLock<[HTTPServer.Event]>
     private let session = URLSession(configuration: .ephemeral)
@@ -261,9 +332,11 @@ private final class ServerFixture {
         registry.replaceAll(with: snapshot)
     }
 
-    func request(_ path: String, method: String = "GET", headers: [String: String] = [:]) async throws -> (Data, HTTPURLResponse) {
+    func request(_ path: String, method: String = "GET", headers: [String: String] = [:],
+                 body: Data? = nil) async throws -> (Data, HTTPURLResponse) {
         var request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)\(path)")!)
         request.httpMethod = method
+        request.httpBody = body
         for (name, value) in headers {
             request.setValue(value, forHTTPHeaderField: name)
         }
@@ -347,10 +420,18 @@ private final class RawHTTPClient {
     func get(_ path: String, range: String? = nil) throws -> Int {
         var request = "GET \(path) HTTP/1.1\r\nHost: test\r\n"
         if let range { request += "Range: \(range)\r\n" }
-        let bytes = Array((request + "\r\n").utf8)
+        try send(request + "\r\n")
+        return try readStatus()
+    }
+
+    func send(_ text: String) throws {
+        let bytes = Array(text.utf8)
         guard Darwin.send(descriptor, bytes, bytes.count, 0) == bytes.count else {
             throw FixtureError(description: "send failed: errno \(errno)")
         }
+    }
+
+    func readStatus() throws -> Int {
         let blankLine = Array("\r\n\r\n".utf8)
         while true {
             if let end = buffered.firstRange(of: blankLine) {

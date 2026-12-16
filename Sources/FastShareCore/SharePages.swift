@@ -22,6 +22,61 @@ enum SharePages {
             """)
     }
 
+    static func upload(senderName: String) -> String {
+        document(title: "Upload to Mac", content: """
+            <div class="icon">\(Icon.upload)</div>
+            <h1>Send to \(escape(senderName))</h1>
+            <p class="meta">Photos and files you choose will upload straight to Downloads on this Mac.</p>
+            <div class="actions">
+              <input id="files" type="file" multiple hidden>
+              <button id="choose" class="button primary" type="button">Choose Files to Upload</button>
+              <ul id="results" aria-live="polite"></ul>
+              <noscript>Enable JavaScript to upload files.</noscript>
+            </div>
+            <p class="footnote">Fast Share</p>
+            <script>
+            const picker = document.getElementById('files');
+            const choose = document.getElementById('choose');
+            const results = document.getElementById('results');
+            choose.onclick = () => picker.click();
+            picker.onchange = async () => {
+              if (!picker.files.length) return;
+              choose.disabled = true;
+              results.replaceChildren();
+              for (const file of picker.files) {
+                const row = document.createElement('li');
+                results.append(row);
+                row.textContent = 'Uploading ' + file.name + '…';
+                await new Promise(resolve => {
+                  const request = new XMLHttpRequest();
+                  request.open('POST', location.pathname);
+                  request.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
+                  request.upload.onprogress = event => {
+                    if (event.total) row.textContent = file.name + ' — ' + Math.round(event.loaded * 100 / event.total) + '%';
+                  };
+                  request.onloadend = () => {
+                    if (request.status === 201) {
+                      row.textContent = 'Saved to Downloads: ' + request.responseText;
+                    } else {
+                      row.className = 'error';
+                      const reason = request.status === 404 ? 'Link closed. Scan a new QR code.'
+                        : request.status === 400 ? 'Try a different file name.'
+                        : request.status === 500 ? request.responseText
+                        : 'Upload failed. Check your connection and try again.';
+                      row.textContent = file.name + ' — ' + reason;
+                    }
+                    resolve();
+                  };
+                  request.send(file);
+                });
+              }
+              picker.value = '';
+              choose.disabled = false;
+            };
+            </script>
+            """)
+    }
+
     static func linkInactive(token: String) -> String {
         message(
             icon: Icon.pause,
@@ -55,7 +110,7 @@ enum SharePages {
         message(
             icon: Icon.qrCode,
             title: "Fast Share is running",
-            detail: "Scan a file’s QR code in Fast Share on \(senderName) to open it here."
+            detail: "Scan a QR code in Fast Share on \(senderName) to download or upload files."
         )
     }
 
@@ -64,7 +119,7 @@ enum SharePages {
     }
 
     static func methodNotAllowed() -> String {
-        message(icon: Icon.question, title: "Not supported", detail: "Fast Share only serves downloads.")
+        message(icon: Icon.question, title: "Not supported", detail: "This link doesn’t support that request.")
     }
 
     // MARK: - Building blocks
@@ -130,6 +185,11 @@ enum SharePages {
         .meta{color:var(--muted);font-size:15px;margin-top:6px;max-width:420px}
         .actions{width:100%;max-width:360px;display:flex;flex-direction:column;gap:12px;margin-top:32px}
         .button{display:flex;align-items:center;justify-content:center;gap:8px;padding:16px 20px;border-radius:14px;font-size:17px;font-weight:600;text-decoration:none;-webkit-tap-highlight-color:transparent}
+        button.button{border:0;font-family:inherit;line-height:inherit;cursor:pointer}
+        button:disabled{opacity:.6;cursor:wait}
+        #results{list-style:none;padding:0;font-size:15px;overflow-wrap:anywhere;color:#047857}
+        #results li{padding:8px 0}
+        #results .error{color:#b91c1c}
         .primary{background:var(--accent);color:#fff}
         .primary:active{background:var(--accent-pressed)}
         .secondary{background:var(--fill);color:var(--text)}
@@ -138,6 +198,7 @@ enum SharePages {
         """
 
     private enum Icon {
+        static let upload = #"<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/></svg>"#
         static let download = #"<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M5 20h14"/></svg>"#
         static let pause = #"<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M10 9v6M14 9v6"/></svg>"#
         static let question = #"<svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><path d="M9.5 9.2a2.6 2.6 0 0 1 5 1c0 1.7-2.5 2.2-2.5 3.8"/><path d="M12 17.2h.01"/></svg>"#

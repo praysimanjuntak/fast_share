@@ -19,11 +19,13 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.1</string>
+	<string>1.1.0</string>
 	<key>CFBundleVersion</key>
-	<string>2</string>
+	<string>3</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.utilities</string>
+	<key>LSFileQuarantineEnabled</key>
+	<true/>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>NSHighResolutionCapable</key>
@@ -31,7 +33,7 @@
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSHumanReadableCopyright</key>
-	<string>Share files from your Mac to your phone over the local network.</string>
+	<string>Share files between your Mac and your phone over the local network.</string>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -53,7 +55,7 @@
 	<key>NSDocumentsFolderUsageDescription</key>
 	<string>Fast Share reads the files you share from your Documents folder so your phone can download them.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
-	<string>Fast Share reads the files you share from your Downloads folder so your phone can download them.</string>
+	<string>Fast Share saves files received from your phone in Downloads and reads files you choose to share from there.</string>
 	<key>NSRemovableVolumesUsageDescription</key>
 	<string>Fast Share reads the files you share from external drives so your phone can download them.</string>
 	<key>NSNetworkVolumesUsageDescription</key>

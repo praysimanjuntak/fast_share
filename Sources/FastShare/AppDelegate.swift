@@ -55,13 +55,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     @objc func copyLink(_ sender: Any?) {
-        guard let file = store.selectedFile else { return }
-        store.copyLink(for: file)
+        store.selectedLink?.copy()
     }
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         if menuItem.action == #selector(copyLink(_:)) {
-            return store.selectedFile.flatMap(store.link(for:)) != nil
+            return store.selectedLink?.url != nil
         }
         return true
     }

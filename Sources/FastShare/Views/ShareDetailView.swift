@@ -52,13 +52,49 @@ private struct ZippingView: View {
     }
 }
 
+struct ReceiveView: View {
+    let path: String
+    @Environment(ShareStore.self) private var store
+
+    var body: some View {
+        let state = store.linkState(for: path)
+        VStack(spacing: 16) {
+            Text("Receive from Phone")
+                .font(.system(size: 18, weight: .semibold))
+            QRCard(state: state)
+            Text("Scan on the same Wi‑Fi. Anyone with this link can upload to this Mac’s Downloads folder until you stop receiving.")
+                .font(.system(size: 12.5))
+                .foregroundStyle(Theme.secondaryText)
+                .multilineTextAlignment(.center)
+            LinkField(state: state)
+            if let name = store.lastUploadName {
+                Label("Saved: \(name)", systemImage: "checkmark.circle.fill")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Theme.success)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            HStack {
+                Button("Open Downloads") { NSWorkspace.shared.open(.downloadsDirectory) }
+                    .buttonStyle(SecondaryButtonStyle())
+                Spacer()
+                Button("Stop Receiving") { store.uploadLink = nil }
+                    .buttonStyle(PrimaryButtonStyle())
+                    .keyboardShortcut(.cancelAction)
+            }
+        }
+        .frame(width: 500)
+        .padding(28)
+        .background(.white)
+    }
+}
+
 private struct ShareDetailView: View {
     let file: SharedFile
     @Environment(ShareStore.self) private var store
-    @State private var didCopy = false
 
     var body: some View {
-        let linkState = store.linkState(for: file)
+        let linkState = store.linkState(for: file.token)
         let isMissing = store.fileStatus[file.id] == .missing
 
         VStack(spacing: 0) {
@@ -71,7 +107,7 @@ private struct ShareDetailView: View {
             caption(linkState: linkState, isMissing: isMissing)
                 .frame(minHeight: 34, alignment: .top)
                 .padding(.top, 14)
-            linkField(linkState)
+            LinkField(state: linkState)
                 .padding(.top, 10)
             LinkToggleCard(isActive: Binding(
                 get: { file.isActive },
@@ -85,7 +121,6 @@ private struct ShareDetailView: View {
         .frame(maxWidth: 440)
         .padding(.horizontal, 40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onChange(of: file.id) { didCopy = false }
     }
 
     private var header: some View {
@@ -155,39 +190,6 @@ private struct ShareDetailView: View {
         }
     }
 
-    @ViewBuilder
-    private func linkField(_ linkState: LinkState) -> some View {
-        let url: URL? = if case .ready(let url) = linkState { url } else { nil }
-        HStack(spacing: 8) {
-            Image(systemName: "link")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Theme.tertiaryText)
-            Text(url?.absoluteString ?? "No link yet")
-                .font(.system(size: 12.5, design: .monospaced))
-                .foregroundStyle(url == nil ? Theme.tertiaryText : Theme.text)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .textSelection(.enabled)
-            Spacer(minLength: 8)
-            Button {
-                store.copyLink(for: file)
-                didCopy = true
-                Task {
-                    try? await Task.sleep(for: .seconds(1.6))
-                    didCopy = false
-                }
-            } label: {
-                Label(didCopy ? "Copied" : "Copy", systemImage: didCopy ? "checkmark" : "doc.on.doc")
-            }
-            .buttonStyle(SecondaryButtonStyle(isCompact: true, background: .white))
-            .disabled(url == nil)
-        }
-        .padding(.leading, 12)
-        .padding(.trailing, 6)
-        .padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.fill))
-    }
-
     private func footer(isMissing: Bool) -> some View {
         HStack(spacing: 8) {
             Label(downloadsText, systemImage: "arrow.down.circle")
@@ -220,11 +222,49 @@ private struct ShareDetailView: View {
     }
 }
 
+private struct LinkField: View {
+    let state: LinkState
+    @State private var didCopy = false
+
+    var body: some View {
+        let url = state.url
+        HStack(spacing: 8) {
+            Image(systemName: "link")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.tertiaryText)
+            Text(url?.absoluteString ?? "No link yet")
+                .font(.system(size: 12.5, design: .monospaced))
+                .foregroundStyle(url == nil ? Theme.tertiaryText : Theme.text)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .textSelection(.enabled)
+            Spacer(minLength: 8)
+            Button {
+                state.copy()
+                didCopy = true
+                Task {
+                    try? await Task.sleep(for: .seconds(1.6))
+                    didCopy = false
+                }
+            } label: {
+                Label(didCopy ? "Copied" : "Copy", systemImage: didCopy ? "checkmark" : "doc.on.doc")
+            }
+            .buttonStyle(SecondaryButtonStyle(isCompact: true, background: .white))
+            .disabled(url == nil)
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
+        .padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Theme.fill))
+        .onChange(of: url) { didCopy = false }
+    }
+}
+
 private struct QRCard: View {
     let state: LinkState
-    let isActive: Bool
-    let isMissing: Bool
-    let turnOn: () -> Void
+    var isActive = true
+    var isMissing = false
+    var turnOn: (() -> Void)?
 
     var body: some View {
         ZStack {
@@ -249,7 +289,7 @@ private struct QRCard: View {
                     QRCodeView(text: url.absoluteString)
                         .padding(20)
                         .opacity(isActive ? 1 : 0.07)
-                    if !isActive {
+                    if !isActive, let turnOn {
                         VStack(spacing: 10) {
                             Image(systemName: "pause.circle.fill")
                                 .font(.system(size: 30))

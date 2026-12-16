@@ -15,6 +15,7 @@ public final class HTTPServer: @unchecked Sendable {
         case devicesChanged(token: String, count: Int)
         /// A device has now received every byte of the file, over one or more requests.
         case downloadCompleted(token: String)
+        case uploadCompleted(token: String, fileName: String)
     }
 
     struct Context: Sendable {

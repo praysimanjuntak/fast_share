@@ -1,6 +1,6 @@
 # Fast Share
 
-A native macOS app for sending files from your Mac to your phone over the local network: the same Wi‑Fi, or the Mac connected to your phone's hotspot. Every shared file gets one link and one QR code, and each link can be switched on or off.
+A native macOS app for sending files between your Mac and your phone over the local network: the same Wi‑Fi, or the Mac connected to your phone's hotspot. Every shared file gets one link and one QR code, and each link can be switched on or off.
 
 <p align="center">
   <img src="docs/app.png" alt="Fast Share on the Mac: shared files in the sidebar, and the selected file's QR code, link and on/off switch" width="580">
@@ -20,6 +20,7 @@ scripts/test.sh                 # runs the tests
 
 ## Use
 
+- **Receive from your phone:** click **Receive from Phone…** on the Mac, scan the QR code, then tap **Choose Files to Upload** on your phone. Keep the sheet open until the phone confirms the files are saved. They go to **Downloads**, with a number added if a name is taken. **Stop Receiving** expires the link; opening the sheet again gives you a new one.
 - **Share a file:** click **Share a File…** (⌘O), drop files on the window or the Dock icon, or use Finder › Open With › Fast Share.
 - **Share by path:** paste or type a path into the field above **Share a File…** and press Return. It accepts absolute paths, `~/…`, `file://` URLs, quoted paths, and paths copied from Terminal with escapes like `My\ File.zip`. The field is focused when the window opens, so you can paste and press Return straight away.
 - **Folders are zipped automatically:** share a folder and Fast Share zips it in the background (the zip has the folder at its top level, and Mac-only metadata is left out). The QR code appears when the zip is ready, and you can cancel a big zip from the sidebar. Sharing the same folder again re-zips it under the same link. One link always serves one file.
@@ -40,5 +41,5 @@ scripts/test.sh                 # runs the tests
 ## Troubleshooting
 
 - **The phone can't open the link.** Check that both devices are on the same network. Guest and public Wi‑Fi networks often block traffic between devices; use your phone's hotspot instead. If the macOS firewall is on, allow Fast Share when it asks. It asks again after every rebuild, because the app is ad-hoc signed.
-- **macOS asks to let Fast Share access your Desktop, Documents or Downloads.** This happens when it reads a file it wasn't handed through the file picker or drag and drop, for example a pasted path, or a shared file after a relaunch. Allow it once per folder.
-- **Privacy.** While a link is on, anyone on the same network who has the link can download the file. On public networks, turn links off or quit the app.
+- **macOS asks to let Fast Share access your Desktop, Documents or Downloads.** This can happen when receiving files in Downloads, sharing a pasted path or reopening a share after a relaunch. Allow access once per folder.
+- **Privacy.** Anyone on the same network with a file link can download that file while its link is on. Only the separate receive link allows uploads, and it doesn’t list or share your Downloads. Use trusted networks: transfers use plain HTTP.

@@ -5,6 +5,7 @@ struct SidebarView: View {
     @Environment(ShareStore.self) private var store
 
     var body: some View {
+        @Bindable var store = store
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 14) {
                 Text("Fast Share")
@@ -49,6 +50,16 @@ struct SidebarView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(PrimaryButtonStyle())
+                Button {
+                    store.uploadLink = UploadLink(directory: .downloadsDirectory)
+                } label: {
+                    Label("Receive from Phone…", systemImage: "tray.and.arrow.down")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(SecondaryButtonStyle(background: .white))
+                .sheet(item: $store.uploadLink) { link in
+                    ReceiveView(path: link.path)
+                }
             }
             .padding(14)
         }
@@ -183,8 +194,9 @@ private struct FileRow: View {
         .sidebarRow(isSelected: isSelected, isHovered: isHovered)
         .onHover { isHovered = $0 }
         .contextMenu {
-            Button("Copy Link") { store.copyLink(for: file) }
-                .disabled(store.link(for: file) == nil)
+            let link = store.linkState(for: file.token)
+            Button("Copy Link") { link.copy() }
+                .disabled(link.url == nil)
             Button(file.isActive ? "Turn Link Off" : "Turn Link On") {
                 store.setActive(!file.isActive, for: file.id)
             }

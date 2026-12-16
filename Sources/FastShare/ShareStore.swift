@@ -11,12 +11,22 @@ struct ShareAlert: Identifiable, Equatable {
     let message: String
 }
 
-/// What a file's link looks like right now.
+/// What a share or receive link looks like right now.
 enum LinkState: Equatable {
     case ready(URL)
     case starting
     case noNetwork
     case serverFailed(String)
+
+    var url: URL? {
+        if case .ready(let url) = self { url } else { nil }
+    }
+
+    @MainActor func copy() {
+        guard let url else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+    }
 }
 
 /// A folder being zipped. Its link token is reserved up front and goes live with the zip.
@@ -40,6 +50,13 @@ final class ShareStore {
     private(set) var serverState: HTTPServer.State = .starting
     /// Devices receiving each file right now.
     private(set) var activeDevices: [SharedFile.ID: Int] = [:]
+    var uploadLink: UploadLink? {
+        didSet {
+            registry.uploadLink = uploadLink
+            lastUploadName = nil
+        }
+    }
+    private(set) var lastUploadName: String?
     var alert: ShareAlert?
 
     var isShowingAlert: Bool {
@@ -128,7 +145,12 @@ final class ShareStore {
         addresses.first { $0.interfaceName == preferredInterface } ?? addresses.first
     }
 
-    func linkState(for file: SharedFile) -> LinkState {
+    var selectedLink: LinkState? {
+        guard let path = uploadLink?.path ?? selectedFile?.token else { return nil }
+        return linkState(for: path)
+    }
+
+    func linkState(for path: String) -> LinkState {
         switch serverState {
         case .starting:
             return .starting
@@ -136,14 +158,10 @@ final class ShareStore {
             return .serverFailed(message)
         case .running(let port):
             guard let address = currentAddress,
-                  let url = URL(string: "http://\(address.ip):\(port)/\(file.token)")
+                  let url = URL(string: "http://\(address.ip):\(port)/\(path)")
             else { return .noNetwork }
             return .ready(url)
         }
-    }
-
-    func link(for file: SharedFile) -> URL? {
-        if case .ready(let url) = linkState(for: file) { url } else { nil }
     }
 
     func selectInterface(_ interfaceName: String) {
@@ -226,12 +244,6 @@ final class ShareStore {
         if selectedID == id, !files.contains(where: { $0.id == id }) {
             selectedID = pendingArchives.first?.id ?? files.first?.id
         }
-    }
-
-    func copyLink(for file: SharedFile) {
-        guard let url = link(for: file) else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(url.absoluteString, forType: .string)
     }
 
     /// Reveals the file, or for a zipped folder the original folder.
@@ -402,6 +414,8 @@ final class ShareStore {
         switch event {
         case .devicesChanged(let token, let count):
             activeDevices[token] = count > 0 ? count : nil
+        case .uploadCompleted(let token, let fileName):
+            if uploadLink?.id == token { lastUploadName = fileName }
         case .downloadCompleted(let token):
             guard let index = files.firstIndex(where: { $0.token == token }) else { return }
             files[index].downloadCount += 1

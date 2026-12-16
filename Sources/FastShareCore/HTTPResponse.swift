@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 enum HTTPStatus: Int, Sendable {
     case ok = 200
+    case created = 201
     case partialContent = 206
     case badRequest = 400
     case forbidden = 403
@@ -11,10 +12,12 @@ enum HTTPStatus: Int, Sendable {
     case gone = 410
     case rangeNotSatisfiable = 416
     case requestHeaderFieldsTooLarge = 431
+    case internalServerError = 500
 
     var reasonPhrase: String {
         switch self {
         case .ok: "OK"
+        case .created: "Created"
         case .partialContent: "Partial Content"
         case .badRequest: "Bad Request"
         case .forbidden: "Forbidden"
@@ -23,6 +26,7 @@ enum HTTPStatus: Int, Sendable {
         case .gone: "Gone"
         case .rangeNotSatisfiable: "Range Not Satisfiable"
         case .requestHeaderFieldsTooLarge: "Request Header Fields Too Large"
+        case .internalServerError: "Internal Server Error"
         }
     }
 }

@@ -2,7 +2,7 @@ import Foundation
 import Network
 
 /// URL layout of a share link: `/<token>` is the landing page, `/<token>/download` and
-/// `/<token>/view` stream the file as an attachment or inline.
+/// `/<token>/view` stream the file. A separate receive token serves `/<token>/upload`.
 enum ShareRoute: Equatable {
     enum Disposition: String {
         case attachment
@@ -12,6 +12,7 @@ enum ShareRoute: Equatable {
     case home
     case landing(token: String)
     case file(token: String, Disposition)
+    case upload(token: String)
     case notFound
 
     init(path: String) {
@@ -29,6 +30,7 @@ enum ShareRoute: Equatable {
         case 1: self = .landing(token: token)
         case 2 where parts[1] == "download": self = .file(token: token, .attachment)
         case 2 where parts[1] == "view": self = .file(token: token, .inline)
+        case 2 where parts[1] == "upload": self = .upload(token: token)
         default: self = .notFound
         }
     }
@@ -60,6 +62,7 @@ struct OpenedFile {
 final class HTTPConnection: @unchecked Sendable {
     private static let chunkSize = 1 << 20
     private static let idleTimeout: TimeInterval = 30
+    private static let saveError = "Couldn’t save to Downloads. Check permissions and free space on the Mac."
 
     private let connection: NWConnection
     private let context: HTTPServer.Context
@@ -72,8 +75,9 @@ final class HTTPConnection: @unchecked Sendable {
     private var buffer: [UInt8] = []
     private var peerClosed = false
     private var closed = false
-    private var idleTimer: DispatchWorkItem?
+    private var idleTimer: DispatchSourceTimer?
     private var transfer: Transfer?
+    private var upload: IncomingFile?
 
     private struct Transfer {
         let id: TransferTracker.TransferID
@@ -147,27 +151,43 @@ final class HTTPConnection: @unchecked Sendable {
         }
     }
 
-    /// Closes connections that sit idle between requests or trickle a request in too slowly.
+    /// Limit header time and idle time between upload chunks, not total transfer time.
     private func armIdleTimer() {
-        let timer = DispatchWorkItem { [weak self] in self?.close() }
-        idleTimer = timer
-        queue.asyncAfter(deadline: .now() + Self.idleTimeout, execute: timer)
+        if idleTimer == nil {
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.setEventHandler { [weak self] in self?.close() }
+            timer.activate()
+            idleTimer = timer
+        }
+        idleTimer?.schedule(deadline: .now() + Self.idleTimeout)
     }
 
     private func respond(to request: HTTPRequestHead) {
         let keepAlive = request.wantsKeepAlive && !request.hasBody && !peerClosed
         let isHead = request.method == "HEAD"
-        guard isHead || request.method == "GET" else {
+        let route = ShareRoute(path: request.path)
+        let isUpload = if case .upload = route { true } else { false }
+        guard isHead || request.method == "GET" || (isUpload && request.method == "POST") else {
             sendPage(.methodNotAllowed, SharePages.methodNotAllowed(), isHead: false, keepAlive: false,
-                     extraHeaders: [("Allow", "GET, HEAD")])
+                     extraHeaders: [("Allow", isUpload ? "GET, HEAD, POST" : "GET, HEAD")])
             return
         }
 
-        switch ShareRoute(path: request.path) {
+        switch route {
         case .home:
             sendPage(.ok, SharePages.home(senderName: context.senderName), isHead: isHead, keepAlive: keepAlive)
         case .notFound:
             sendPage(.notFound, SharePages.pageNotFound(), isHead: isHead, keepAlive: keepAlive)
+        case .upload(let token):
+            guard let link = context.registry.uploadLink, link.id == token else {
+                sendPage(.notFound, SharePages.linkNotFound(), isHead: isHead, keepAlive: false)
+                return
+            }
+            if request.method == "POST" {
+                beginUpload(request, link: link)
+            } else {
+                sendPage(.ok, SharePages.upload(senderName: context.senderName), isHead: isHead, keepAlive: keepAlive)
+            }
         case .landing(let token):
             switch lookUp(token) {
             case .found(let file):
@@ -198,6 +218,68 @@ final class HTTPConnection: @unchecked Sendable {
             return .unavailable(.gone, page: SharePages.fileUnavailable())
         }
         return .found(file)
+    }
+
+    // MARK: - Uploads
+
+    /// One raw File per POST. The browser supplies its byte length and a percent-encoded name.
+    private func beginUpload(_ request: HTTPRequestHead, link: UploadLink) {
+        guard request.header("transfer-encoding") == nil,
+              let length = request.header("content-length"), length.utf8.allSatisfy({ (48...57).contains($0) }),
+              let size = Int(length), size >= buffer.count,
+              let name = IncomingFile.fileName(from: request.header("x-file-name")) else {
+            sendPage(.badRequest, SharePages.badRequest(), isHead: false, keepAlive: false)
+            return
+        }
+        do {
+            upload = try IncomingFile(link: link, name: name, size: size)
+        } catch {
+            finishUpload(.internalServerError, Self.saveError)
+            return
+        }
+        if request.header("expect")?.lowercased() == "100-continue" {
+            connection.send(content: Data("HTTP/1.1 100 Continue\r\n\r\n".utf8), completion: .idempotent)
+        }
+        // The receive that completed the header may already contain some or all of the body.
+        receiveUploadChunk(buffer, remaining: size)
+        buffer.removeAll()
+    }
+
+    private func receiveUploadChunk(_ data: some DataProtocol, remaining: Int) {
+        guard let upload else { return }
+        guard context.registry.uploadLink?.id == upload.link.id else {
+            finishUpload(.notFound, "This link has closed.")
+            return
+        }
+        let left = remaining - data.count
+        do {
+            try upload.file.write(contentsOf: data)
+            if left == 0 {
+                let name = try upload.finish()
+                context.transfers.uploaded(token: upload.link.id, fileName: name)
+                finishUpload(.created, name)
+                return
+            }
+        } catch {
+            finishUpload(.internalServerError, Self.saveError)
+            return
+        }
+
+        guard !peerClosed else { close(); return }
+        armIdleTimer()
+        connection.receive(minimumIncompleteLength: 1, maximumLength: min(Self.chunkSize, left)) {
+            [weak self] data, _, isComplete, error in
+            guard let self else { return }
+            guard error == nil, let data else { self.close(); return }
+            self.peerClosed = isComplete
+            self.receiveUploadChunk(data, remaining: left)
+        }
+    }
+
+    private func finishUpload(_ status: HTTPStatus, _ message: String) {
+        idleTimer?.cancel()
+        upload = nil
+        sendPage(status, message, isHead: false, keepAlive: false, contentType: "text/plain")
     }
 
     // MARK: - Responses
@@ -299,11 +381,11 @@ final class HTTPConnection: @unchecked Sendable {
         })
     }
 
-    private func sendPage(_ status: HTTPStatus, _ html: String, isHead: Bool, keepAlive: Bool,
-                          extraHeaders: [(String, String)] = []) {
-        let body = Data(html.utf8)
+    private func sendPage(_ status: HTTPStatus, _ text: String, isHead: Bool, keepAlive: Bool,
+                          extraHeaders: [(String, String)] = [], contentType: String = "text/html") {
+        let body = Data(text.utf8)
         let headers = baseHeaders(keepAlive: keepAlive) + [
-            ("Content-Type", "text/html; charset=utf-8"),
+            ("Content-Type", "\(contentType); charset=utf-8"),
             ("Content-Length", String(body.count)),
             ("Cache-Control", "no-store"),
         ] + extraHeaders
@@ -343,6 +425,7 @@ final class HTTPConnection: @unchecked Sendable {
     private func close() {
         guard !closed else { return }
         closed = true
+        upload = nil
         idleTimer?.cancel()
         idleTimer = nil
         if let transfer {

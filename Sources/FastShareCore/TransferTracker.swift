@@ -126,4 +126,8 @@ final class TransferMonitor: Sendable {
     func end(_ id: TransferTracker.TransferID) {
         tracker.withLock { $0.end(id).forEach(emit) }
     }
+
+    func uploaded(token: String, fileName: String) {
+        emit(.uploadCompleted(token: token, fileName: fileName))
+    }
 }

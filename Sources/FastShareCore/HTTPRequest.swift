@@ -42,7 +42,7 @@ public struct HTTPRequestHead: Sendable, Equatable {
         return !options.contains("close")
     }
 
-    /// Whether a body follows the head. The server never reads bodies, so it closes such connections.
+    /// Requests with unread bodies must not be reused for another request.
     public var hasBody: Bool {
         if header("transfer-encoding") != nil { return true }
         guard let length = header("content-length") else { return false }
